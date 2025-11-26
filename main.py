@@ -1,227 +1,138 @@
 """
-Simple Reddit Post Scraper (No Authentication Required)
-Uses Reddit's public JSON API to fetch posts and comments
+Reddit Research CLI
+Typer-based CLI for searching and scraping Reddit posts via Google
 """
 
-import requests
-import json
-import argparse
-from datetime import datetime
+import typer
+from typing import List
+from pathlib import Path
 
-def fetch_reddit_post_simple(post_url):
+from src.search import google_reddit_search
+from src.scraper import scrape_reddit_links, save_posts_to_json
+
+app = typer.Typer(help="Reddit Research - Search and scrape Reddit posts via Google")
+
+
+@app.command()
+def google_search(
+    keyword: str = typer.Argument(..., help="Search keyword to find Reddit posts about"),
+    num_results: int = typer.Option(10, "--num-results", "-n", help="Number of results to return")
+):
     """
-    Fetch a Reddit post and comments using the public JSON API
-    No authentication required!
-    
-    Args:
-        post_url: URL of the Reddit post
-    
-    Returns:
-        Dictionary containing the post and all comments
+    Search Google for Reddit posts about a keyword and print the links
     """
-    
-    # Add .json to the URL to get JSON data
-    json_url = post_url.rstrip('/') + '.json'
-    
-    # Set a user agent (Reddit requires this)
-    headers = {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
-    }
-    
-    # Fetch the data
-    print(f"Fetching: {json_url}")
-    response = requests.get(json_url, headers=headers)
-    response.raise_for_status()
-    
-    data = response.json()
-    
-    # Reddit returns an array with [post_data, comments_data]
-    post_listing = data[0]['data']['children'][0]['data']
-    comments_listing = data[1]['data']['children']
-    
-    # Structure the main post
-    post_data = {
-        "post": {
-            "id": post_listing.get('id'),
-            "title": post_listing.get('title'),
-            "author": post_listing.get('author', '[deleted]'),
-            "created_utc": post_listing.get('created_utc'),
-            "created_datetime": datetime.fromtimestamp(post_listing.get('created_utc', 0)).isoformat(),
-            "score": post_listing.get('score'),
-            "upvote_ratio": post_listing.get('upvote_ratio'),
-            "num_comments": post_listing.get('num_comments'),
-            "url": post_listing.get('url'),
-            "permalink": f"https://www.reddit.com{post_listing.get('permalink')}",
-            "selftext": post_listing.get('selftext'),
-            "subreddit": post_listing.get('subreddit'),
-            "link_flair_text": post_listing.get('link_flair_text'),
-            "distinguished": post_listing.get('distinguished'),
-            "stickied": post_listing.get('stickied'),
-            "edited": post_listing.get('edited')
-        },
-        "comments": []
-    }
-    
-    def structure_comment(comment_data):
-        """Recursively structure a comment and its replies"""
-        
-        # Skip "more" comments objects
-        if comment_data.get('kind') == 'more':
-            return None
-        
-        data = comment_data.get('data', {})
-        
-        # Skip if no body (deleted or removed)
-        if not data.get('body'):
-            return None
-        
-        comment_dict = {
-            "id": data.get('id'),
-            "author": data.get('author', '[deleted]'),
-            "body": data.get('body'),
-            "created_utc": data.get('created_utc'),
-            "created_datetime": datetime.fromtimestamp(data.get('created_utc', 0)).isoformat() if data.get('created_utc') else None,
-            "score": data.get('score'),
-            "is_submitter": data.get('is_submitter', False),
-            "distinguished": data.get('distinguished'),
-            "stickied": data.get('stickied', False),
-            "permalink": f"https://www.reddit.com{data.get('permalink')}" if data.get('permalink') else None,
-            "parent_id": data.get('parent_id'),
-            "depth": data.get('depth', 0),
-            "replies": []
-        }
-        
-        # Process replies
-        replies = data.get('replies')
-        if replies and isinstance(replies, dict):
-            reply_children = replies.get('data', {}).get('children', [])
-            for reply in reply_children:
-                structured_reply = structure_comment(reply)
-                if structured_reply:
-                    comment_dict['replies'].append(structured_reply)
-        
-        return comment_dict
-    
-    # Process all comments
-    for comment_obj in comments_listing:
-        structured = structure_comment(comment_obj)
-        if structured:
-            post_data['comments'].append(structured)
-    
-    return post_data
-
-
-def filter_post_data(data):
-    """Filter a single post's data to keep only selected fields"""
-
-    def filter_comment(comment):
-        """Filter comment to keep only specified fields"""
-        filtered = {
-            "author": comment.get('author'),
-            "body": comment.get('body'),
-            "score": comment.get('score'),
-            "replies": [filter_comment(reply) for reply in comment.get('replies', [])]
-        }
-        return filtered
-
-    # Filter post data
-    filtered_data = {
-        "post": {
-            "title": data['post'].get('title'),
-            "author": data['post'].get('author'),
-            "upvote_ratio": data['post'].get('upvote_ratio'),
-            "body": data['post'].get('selftext'),
-            "score": data['post'].get('score')
-        },
-        "comments": [filter_comment(comment) for comment in data.get('comments', [])]
-    }
-
-    return filtered_data
-
-
-def save_to_json(data_list, filename="reddit_post.json"):
-    """Save the structured data to a JSON file with only selected fields
-
-    Args:
-        data_list: Either a single post dict or a list of post dicts
-        filename: Output filename
-    """
-    # Handle both single post and list of posts
-    if isinstance(data_list, dict):
-        data_list = [data_list]
-
-    # Filter all posts
-    filtered_posts = [filter_post_data(data) for data in data_list]
-
-    # Save as array if multiple posts, single object if one post
-    output_data = filtered_posts if len(filtered_posts) > 1 else filtered_posts[0]
-
-    with open(filename, 'w', encoding='utf-8') as f:
-        json.dump(output_data, f, indent=2, ensure_ascii=False)
-    print(f"Data saved to {filename}")
-
-
-def print_comment_tree(comment, indent=0):
-    """Print comments in a tree structure"""
-    prefix = "  " * indent
-    author = comment['author']
-    body_preview = comment['body'][:80].replace('\n', ' ')
-    print(f"{prefix}├─ {author}: {body_preview}...")
-    
-    for reply in comment.get('replies', []):
-        print_comment_tree(reply, indent + 1)
-
-
-# Example usage
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description='Fetch Reddit posts and comments using the public JSON API')
-    parser.add_argument('post_urls', nargs='+', help='URL(s) of the Reddit post(s) to fetch')
-    parser.add_argument('-o', '--output', default='reddit_post.json', help='Output filename (default: reddit_post.json)')
-
-    args = parser.parse_args()
-
     try:
-        print(f"Fetching {len(args.post_urls)} Reddit post(s) (no authentication needed)...\n")
+        links = google_reddit_search(keyword, num_results=num_results)
 
-        all_posts = []
-
-        for post_url in args.post_urls:
-            try:
-                post_data = fetch_reddit_post_simple(post_url)
-                all_posts.append(post_data)
-
-                # Display post info
-                print("=" * 80)
-                print(f"Title: {post_data['post']['title']}")
-                print(f"Author: u/{post_data['post']['author']}")
-                print(f"Subreddit: r/{post_data['post']['subreddit']}")
-                print(f"Score: {post_data['post']['score']}")
-                print(f"Comments: {post_data['post']['num_comments']}")
-                print(f"Created: {post_data['post']['created_datetime']}")
-                print("=" * 80)
-
-                if post_data['post']['selftext']:
-                    print(f"\nPost Text:\n{post_data['post']['selftext'][:200]}{'...' if len(post_data['post']['selftext']) > 200 else ''}\n")
-
-                # Display comments
-                print(f"Fetched {len(post_data['comments'])} top-level comments\n")
-
-            except Exception as e:
-                print(f"Error fetching {post_url}: {e}")
-                continue
-
-        if not all_posts:
-            print("No posts were successfully fetched.")
-            exit(1)
-
-        # Save all posts to JSON
-        save_to_json(all_posts, args.output)
-
-        # Print statistics
-        total_comments = sum(len(post['comments']) for post in all_posts)
-        print(f"\n✓ Successfully fetched {len(all_posts)} post(s) with {total_comments} total top-level comments")
+        if links:
+            typer.echo(f"Found {len(links)} Reddit links for '{keyword}':\n")
+            for link in links:
+                typer.echo(link)
+        else:
+            typer.echo("No Reddit links found.")
 
     except Exception as e:
-        print(f"Error: {e}")
-        import traceback
-        traceback.print_exc()
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def inspect_links(
+    links: List[str] = typer.Argument(..., help="Reddit post URLs to inspect"),
+    output: str = typer.Option(None, "--output", "-o", help="Output JSON file path (in data/ directory)"),
+    save: bool = typer.Option(True, "--save/--no-save", help="Save results to JSON file")
+):
+    """
+    Parse Reddit links and combine them into a single dictionary, optionally saving to JSON
+    """
+    try:
+        posts = scrape_reddit_links(links)
+
+        if not posts:
+            typer.echo("No posts were successfully scraped.", err=True)
+            raise typer.Exit(code=1)
+
+        # Print summary
+        typer.echo(f"Successfully scraped {len(posts)} post(s)\n")
+        for i, post in enumerate(posts, 1):
+            typer.echo(f"{i}. {post['post']['title']}")
+            typer.echo(f"   Author: {post['post']['author']}, Score: {post['post']['score']}, Comments: {len(post['comments'])}")
+
+        # Save to JSON if requested
+        if save:
+            if output is None:
+                output = "scraped_posts.json"
+
+            # Ensure output is in data/ directory
+            output_path = Path("data") / output
+            save_posts_to_json(posts, str(output_path))
+            typer.echo(f"\nSaved to {output_path}")
+
+    except Exception as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def campaign_search(
+    keyword: str = typer.Argument(..., help="Search keyword for the campaign"),
+    num_results: int = typer.Option(10, "--num-results", "-n", help="Number of results to search for"),
+    output: str = typer.Option(None, "--output", "-o", help="Output JSON file path (in data/ directory)"),
+    save: bool = typer.Option(True, "--save/--no-save", help="Save results to JSON file")
+):
+    """
+    Perform Google search for Reddit posts, scrape them, and print the results
+    """
+    try:
+        # Step 1: Search Google for Reddit links
+        typer.echo(f"Searching for Reddit posts about '{keyword}'...")
+        links = google_reddit_search(keyword, num_results=num_results)
+
+        if not links:
+            typer.echo("No Reddit links found.")
+            raise typer.Exit(code=1)
+
+        typer.echo(f"Found {len(links)} links\n")
+
+        # Step 2: Scrape the Reddit posts
+        typer.echo("Scraping Reddit posts...")
+        posts = scrape_reddit_links(links)
+
+        if not posts:
+            typer.echo("No posts were successfully scraped.", err=True)
+            raise typer.Exit(code=1)
+
+        # Step 3: Print results
+        typer.echo(f"\nSuccessfully scraped {len(posts)} post(s):\n")
+        typer.echo("=" * 80)
+
+        for i, post in enumerate(posts, 1):
+            typer.echo(f"\n{i}. {post['post']['title']}")
+            typer.echo(f"   Author: u/{post['post']['author']}")
+            typer.echo(f"   Score: {post['post']['score']}")
+            typer.echo(f"   Upvote Ratio: {post['post']['upvote_ratio']}")
+            typer.echo(f"   Comments: {len(post['comments'])} top-level comments")
+
+            if post['post']['body']:
+                preview = post['post']['body'][:150].replace('\n', ' ')
+                typer.echo(f"   Preview: {preview}{'...' if len(post['post']['body']) > 150 else ''}")
+
+            typer.echo("-" * 80)
+
+        # Save to JSON if requested
+        if save:
+            if output is None:
+                output = f"{keyword.replace(' ', '_')}_campaign.json"
+
+            # Ensure output is in data/ directory
+            output_path = Path("data") / output
+            save_posts_to_json(posts, str(output_path))
+            typer.echo(f"\nSaved to {output_path}")
+
+    except Exception as e:
+        typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(code=1)
+
+
+if __name__ == "__main__":
+    app()
