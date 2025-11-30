@@ -9,7 +9,6 @@ from pathlib import Path
 
 from src.search import google_reddit_search
 from src.scraper import scrape_reddit_links, save_posts_to_json
-from src.ai_client import analyze_pain_points
 
 app = typer.Typer(help="Reddit Research - Search and scrape Reddit posts via Google")
 
@@ -80,7 +79,7 @@ def research(
     num_results: int = typer.Option(10, "--num-results", "-n", help="Number of results to search for")
 ):
     """
-    Search Reddit, scrape posts, and generate a research markdown file with the pain point template
+    Search Reddit, scrape posts, and generate a research markdown file with the pain point template to feed to an ai model.
     """
     try:
         # Step 1: Search Google for Reddit links
@@ -149,97 +148,6 @@ def research(
         typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(code=1)
 
-
-@app.command()
-def campaign_search(
-    keyword: str = typer.Argument(..., help="Search keyword for the campaign"),
-    num_results: int = typer.Option(10, "--num-results", "-n", help="Number of results to search for"),
-    output: str = typer.Option(None, "--output", "-o", help="Output JSON file path (in data/ directory)"),
-    save: bool = typer.Option(True, "--save/--no-save", help="Save results to JSON file"),
-    analyze: bool = typer.Option(True, "--analyze/--no-analyze", help="Analyze pain points with AI"),
-    ai_provider: str = typer.Option("openai", "--provider", "-p", help="AI provider: 'claude' or 'openai'")
-):
-    """
-    Perform Google search for Reddit posts, scrape them, analyze pain points with AI
-    """
-    try:
-        # Step 1: Search Google for Reddit links
-        typer.echo(f"Searching for Reddit posts about '{keyword}'...")
-        links = google_reddit_search(keyword, num_results=num_results)
-
-        if not links:
-            typer.echo("No Reddit links found.")
-            raise typer.Exit(code=1)
-
-        typer.echo(f"Found {len(links)} links\n")
-
-        # Step 2: Scrape the Reddit posts
-        typer.echo("Scraping Reddit posts...")
-        posts = scrape_reddit_links(links)
-
-        if not posts:
-            typer.echo("No posts were successfully scraped.", err=True)
-            raise typer.Exit(code=1)
-
-        # Step 3: Print results summary
-        typer.echo(f"\nSuccessfully scraped {len(posts)} post(s):\n")
-        typer.echo("=" * 80)
-
-        for i, post in enumerate(posts, 1):
-            typer.echo(f"\n{i}. {post['post']['title']}")
-            typer.echo(f"   Author: u/{post['post']['author']}")
-            typer.echo(f"   Score: {post['post']['score']}")
-            typer.echo(f"   Upvote Ratio: {post['post']['upvote_ratio']}")
-            typer.echo(f"   Comments: {len(post['comments'])} top-level comments")
-
-            if post['post']['body']:
-                preview = post['post']['body'][:150].replace('\n', ' ')
-                typer.echo(f"   Preview: {preview}{'...' if len(post['post']['body']) > 150 else ''}")
-
-            typer.echo("-" * 80)
-
-        # Step 4: Analyze pain points with AI
-        if analyze:
-            typer.echo(f"\nAnalyzing pain points with {ai_provider.upper()}...")
-            try:
-                analysis = analyze_pain_points(posts, provider=ai_provider)
-
-                typer.echo("\n" + "=" * 80)
-                typer.echo("PAIN POINT ANALYSIS")
-                typer.echo("=" * 80 + "\n")
-                typer.echo(analysis)
-                typer.echo("\n" + "=" * 80)
-
-                # Save analysis to file if requested
-                if save:
-                    if output is None:
-                        output = f"{keyword.replace(' ', '_')}_campaign.json"
-
-                    analysis_filename = output.replace('.json', '_analysis.md')
-                    analysis_path = Path("data") / analysis_filename
-
-                    with open(analysis_path, 'w', encoding='utf-8') as f:
-                        f.write(analysis)
-
-                    typer.echo(f"\nAnalysis saved to {analysis_path}")
-
-            except Exception as e:
-                typer.echo(f"\nWarning: AI analysis failed: {e}", err=True)
-                typer.echo("Continuing without analysis...")
-
-        # Save scraped data to JSON if requested
-        if save:
-            if output is None:
-                output = f"{keyword.replace(' ', '_')}_campaign.json"
-
-            # Ensure output is in data/ directory
-            output_path = Path("data") / output
-            save_posts_to_json(posts, str(output_path))
-            typer.echo(f"\nScraped data saved to {output_path}")
-
-    except Exception as e:
-        typer.echo(f"Error: {e}", err=True)
-        raise typer.Exit(code=1)
 
 
 if __name__ == "__main__":
